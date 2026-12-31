@@ -1,0 +1,103 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Intelligent Route Planner</title>
+<meta name="claude:search" content="An interactive route planner demo on a small synthetic city grid. Pick start and end points, add traffic or road closures, and compare fastest, shortest, cheapest and eco routes found with A* and Dijkstra.">
+<style>
+:root{color-scheme:light;--bg:#eef2f3;--card:#fff;--ink:#14252b;--mute:#566a71;--road:#b9c6ca;--route:#0067d6;--toll:#b97900;--jam:#cc3333;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#10191d;--card:#1a272c;--ink:#e8f0f2;--mute:#9db1b8;--road:#40545c;--route:#4aa8ff;--toll:#f0b13b;--jam:#ff6b6b}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#10191d;--card:#1a272c;--ink:#e8f0f2;--mute:#9db1b8;--road:#40545c;--route:#4aa8ff;--toll:#f0b13b;--jam:#ff6b6b}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{max-width:920px;margin:auto;padding:20px 16px}
+h1{margin:0;font-size:28px}p{color:var(--mute);margin:6px 0 14px}
+.wrap{display:flex;flex-wrap:wrap;gap:16px}
+svg{flex:1 1 320px;max-width:100%;background:var(--card);border-radius:10px;touch-action:manipulation}
+aside{flex:1 1 280px}
+label{display:block;margin-bottom:10px}
+select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--road);border-radius:6px;padding:6px 10px}
+.t{overflow-x:auto}table{border-collapse:collapse;width:100%;margin-top:10px}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--road)}
+tr[data-o]{cursor:pointer}tr.on{color:var(--route);font-weight:600}
+line,circle{cursor:pointer}
+</style></head><body><main>
+<h1>Intelligent Route Planner</h1>
+<p>Tap a road to cycle it: clear, heavy traffic (red), closed (dashed). Tap two junctions to set a new start and end.</p>
+<div class="wrap">
+<svg id="map" viewBox="-40 -40 480 480" role="img" aria-label="City grid map"></svg>
+<aside>
+<label>Route goal <select id="goal"><option value="fast">Fastest</option><option value="short">Shortest</option><option value="cheap">Fewest tolls</option><option value="eco">Eco (estimate)</option></select></label>
+<label><input type="checkbox" id="turn" checked> Add 10 s for every turn</label>
+<button id="rush">Rush hour</button> <button id="play">Show A* search</button> <button id="reset">Reset map</button>
+<p id="info" aria-live="polite"></p>
+<div class="t"><table id="cmp"></table></div><h2>Directions</h2><ol id="steps"></ol>
+<p>Orange roads are tolled (70 km/h). Other streets run at 35–40 km/h, and the diagonal is a one-way shortcut. Times are simulated.</p>
+</aside></div></main>
+<script>
+const N=5,id=(x,y)=>y*N+x,P=i=>[i%N,Math.floor(i/N)];
+let E=[],src=0,dst=24,pick=null;
+function add(a,b,d,v,toll,one){E.push({a,b,d,v,toll,one,s:0})}
+for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+ if(x<N-1)add(id(x,y),id(x+1,y),300,y==2?70:40,y==2?1:0);
+ if(y<N-1)add(id(x,y),id(x,y+1),300,35,0)}
+add(0,6,420,50,0,1);
+const secs=e=>e.d/(e.v/3.6)*(e.s==1?3:1);
+const G={fast:{w:(e,t)=>t,h:m=>m/(70/3.6)},
+ short:{w:e=>e.d,h:m=>m},
+ cheap:{w:(e,t)=>e.toll*1e6+t,h:m=>m/(70/3.6)},
+ eco:{w:(e,t)=>t*(e.toll?.9:1),h:m=>.9*m/(70/3.6)}};
+function search(goal,astar){
+ const g=G[goal],pen=turn.checked?10:0;
+ const h=n=>{if(!astar)return 0;const[a,b]=P(n),[c,d]=P(dst);return g.h(Math.hypot(a-c,b-d)*297)};
+ let open=[{n:src,prev:-1,c:0,f:h(src),path:[src],t:0,d:0,toll:0}],seen=new Set,count=0,order=[];
+ while(open.length){
+  open.sort((a,b)=>a.f-b.f);const s=open.shift(),k=s.n+','+s.prev;
+  if(seen.has(k))continue;seen.add(k);count++;order.push(s.n);
+  if(s.n==dst)return{...s,count,order};
+  for(const e of E){
+   if(e.s==2)continue;
+   const m=e.a==s.n?e.b:(!e.one&&e.b==s.n?e.a:-1);if(m<0)continue;
+   let tp=0;
+   if(s.prev>=0){const[a,b]=P(s.prev),[c,d]=P(s.n),[x,y]=P(m);
+    const cos=((c-a)*(x-c)+(d-b)*(y-d))/Math.hypot(c-a,d-b)/Math.hypot(x-c,y-d);if(cos<.99)tp=pen}
+   const t=secs(e)+tp,c=s.c+g.w(e,t);
+   open.push({n:m,prev:s.n,c,f:c+h(m),path:[...s.path,m],t:s.t+t,d:s.d+e.d,toll:s.toll+e.toll})}}
+}
+function el(tag,at,fn){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in at)n.setAttribute(k,at[k]);if(fn)n.onclick=fn;map.append(n);return n}
+const XY=i=>P(i).map(v=>v*100);
+function line(a,b,col,w,extra,fn){const[x1,y1]=XY(a),[x2,y2]=XY(b);el('line',{x1,y1,x2,y2,'stroke-linecap':'round',style:`stroke:var(${col});stroke-width:${w};${extra||''}`},fn)}
+function draw(){
+ map.innerHTML='';const r=search(goal.value,true);
+ if(r)r.path.slice(1).forEach((n,i)=>line(r.path[i],n,'--route',18,'opacity:.55'));
+ for(const e of E){const f=()=>{e.s=(e.s+1)%3;draw()};
+  line(e.a,e.b,e.s==1?'--jam':e.toll?'--toll':'--road',6,e.s==2?'stroke-dasharray:4 12':e.one?'stroke-dasharray:14 8':'',f);
+  line(e.a,e.b,'--road',22,'opacity:0',f)}
+ for(let i=0;i<N*N;i++){const[cx,cy]=XY(i),end=i==src||i==dst;
+  el('circle',{cx,cy,r:end?17:10,style:`fill:var(${end?'--route':'--card'});stroke:var(--mute);stroke-width:2`},()=>{
+   if(pick===null){pick=src=i;if(src==dst)dst=src?0:24}else if(i!=pick){dst=i;pick=null}draw()});
+  if(end)el('text',{x:cx,y:cy+5,'text-anchor':'middle',style:'fill:#fff;font-weight:700;pointer-events:none'}).textContent=i==src?'A':'B'}
+ if(r){const d=search(goal.value,false);info.textContent=`A* checked ${r.count} search states; Dijkstra checked ${d.count}.`}
+ else info.textContent='No route. Reopen a closed road or choose other points.';
+ steps.innerHTML=r?directions(r.path).map(t=>`<li>${t}</li>`).join(''):'';
+ cmp.innerHTML='<tr><th>Goal</th><th>Time</th><th>Distance</th><th>Toll roads</th></tr>';
+ for(const o of goal.options){const q=search(o.value,true),tr=cmp.insertRow();tr.dataset.o=o.value;tr.className=o.value==goal.value?'on':'';
+  tr.innerHTML=`<td>${o.text}</td><td>${q?Math.round(q.t)+' s':'none'}</td><td>${q?(q.d/1000).toFixed(2)+' km':''}</td><td>${q?q.toll:''}</td>`;
+  tr.onclick=()=>{goal.value=o.value;draw()}}
+}
+function directions(p){
+ const out=[];let last;
+ for(let i=1;i<p.length;i++){
+  const[a,b]=P(p[i-1]),[c,d]=P(p[i]),dx=c-a,dy=d-b,m=dx&&dy?420:300;
+  const head=(dy>0?'south':dy<0?'north':'')+(dx>0?'east':dx<0?'west':'');
+  let move='Head';
+  if(last){const cross=last.dx*dy-last.dy*dx;move=cross>0?'Turn right,':cross<0?'Turn left,':'Continue'}
+  if(move=='Continue')out[out.length-1].m+=m;else out.push({t:move+' '+head,m});
+  last={dx,dy}}
+ return[...out.map(s=>`${s.t} for ${s.m} m`),'Arrive at B'];
+}
+let timers=[];
+play.onclick=()=>{timers.forEach(clearTimeout);draw();const r=search(goal.value,true);if(!r)return;
+ const dots=map.querySelectorAll('circle');
+ timers=r.order.map((n,i)=>setTimeout(()=>{if(dots[n].isConnected)dots[n].style.fill='var(--jam)'},i*120))};
+rush.onclick=()=>{E.forEach(e=>{const[a,b]=P(e.a),[c,d]=P(e.b);if(e.s!=2&&((b==2&&d==2)||(a==2&&c==2)))e.s=1});draw()};
+goal.onchange=turn.onchange=draw;
+reset.onclick=()=>{E.forEach(e=>e.s=0);src=0;dst=24;pick=null;draw()};
+draw();
+</script></body></html>
